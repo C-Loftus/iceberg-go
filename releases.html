@@ -249,13 +249,34 @@
 <h3 id="unreleased-compatibility-notes"><a class="header" href="#unreleased-compatibility-notes">Unreleased compatibility notes</a></h3>
 <ul>
 <li>
+<p><strong>CLI timestamps now include milliseconds.</strong> <code>iceberg snapshots</code> (<code>TIMESTAMP</code>, <code>.snapshots[].timestamp</code>), <code>iceberg expire-snapshots</code> (<code>TIMESTAMP</code>, <code>.expired_snapshots[].timestamp</code>), and <code>iceberg info</code> (<code>Last updated:</code>, <code>.last_updated</code>) now format UTC timestamps with three fractional digits (<code>2006-01-02T15:04:05.000Z</code>, including <code>.000Z</code> on whole seconds) instead of whole-second RFC 3339 (<code>2006-01-02T15:04:05Z</code>). Scripts using whole-second parsers now fail, notably <code>jq</code>'s <code>fromdate</code> and <code>fromdateiso8601</code> (which only accept <code>%Y-%m-%dT%H:%M:%SZ</code>). To migrate in <code>jq</code>, strip fractional seconds first with <code>sub(&quot;\\.[0-9]+Z$&quot;; &quot;Z&quot;) | fromdate</code> (or <code>fromdateiso8601</code>), which truncates milliseconds and still accepts older whole-second output. <code>iceberg rollback --timestamp</code> accepts this format. The <code>Last updated</code> field in the text output of <code>iceberg describe</code> now also uses this UTC format. The JSON metadata field <code>last-updated-ms</code> contains an integer count of milliseconds since the Unix epoch.</p>
+</li>
+<li>
+<p><strong>Catalog loaders accept a scoped FileIO registry.</strong> <code>catalog.Load</code> and <code>(*catalog.Registry).Load</code> now take a trailing <code>...LoadOption</code> and accept <code>catalog.WithIORegistry</code>. Existing calls still compile. Function values and interfaces with the old signature need a wrapper that calls the loader without options. Custom factories that implement only <code>catalog.Registrar</code> continue to work without a scoped registry. When <code>catalog.WithIORegistry</code> supplies a non-nil registry to such a factory, loading returns an error wrapping <code>iceberg.ErrNotImplemented</code>.</p>
+</li>
+<li>
+<p><strong><code>compaction.Config.Validate</code> requires a valid <code>PackingLookback</code>.</strong> <code>PackingLookback</code> values of <code>0</code> or above <code>math.MaxInt</code> now fail <code>Config.Validate</code>, <code>Config.PlanCompaction</code>, and <code>compaction.Analyze</code>. Previously, omitting <code>PackingLookback</code> in a <code>compaction.Config</code> struct literal passed validation with lookback <code>0</code>, evicted every candidate into a bin of length 1, and silently dropped all candidates into <code>SkippedFiles</code> when <code>MinInputFiles</code> was at least 2. Start from <code>compaction.DefaultConfig()</code> or set <code>PackingLookback</code> to at least <code>1</code> (for example, <code>compaction.DefaultPackingLookback</code>).</p>
+</li>
+<li>
 <p><strong><code>dynamodb.NewCatalog</code> takes <code>...dynamodb.Option</code>.</strong> The trailing variadic used to be <code>...func(*dynamodb.Options)</code> from the AWS SDK; it now matches the other built-in catalogs, and <code>dynamodb.WithClientOptions</code> passes SDK client options through unchanged. Calls without a variadic still compile. To migrate, change <code>NewCatalog(ctx, n, cfg, props, fn)</code> to <code>NewCatalog(ctx, n, cfg, props, dynamodb.WithClientOptions(fn))</code>.</p>
+</li>
+<li>
+<p><strong>On Go 1.27 and later, <code>iceberg.UUID</code> is the standard library <code>uuid.UUID</code>.</strong> Every exported API that uses it, such as <code>UUIDLiteral</code>, now takes the standard type, which has none of the other <code>github.com/google/uuid</code> methods such as <code>Version</code>, <code>Variant</code>, <code>MarshalBinary</code>, <code>UnmarshalBinary</code>, <code>URN</code>, <code>Time</code>, <code>Scan</code> and <code>Value</code>. Convert a <code>google/uuid</code> value with <code>iceberg.UUID(v)</code>; on Go 1.26 nothing changes.</p>
+</li>
+<li>
+<p><strong><code>Transaction.ExpireSnapshots</code> takes a context.</strong> Pass a <code>context.Context</code> as the first argument. Rename calls to <code>ExpireSnapshotsWithContext</code> to <code>ExpireSnapshots</code>.</p>
+</li>
+<li>
+<p><strong><code>AuthManager.AuthHeader</code> takes a context.</strong> Custom <code>rest.AuthManager</code> implementations change <code>AuthHeader()</code> to <code>AuthHeader(ctx context.Context)</code>; the REST client passes the request context. <code>rest.ContextAuthManager</code> and <code>OAuth2AuthManager.AuthHeaderWithContext</code> are removed. Call <code>AuthHeader(ctx)</code> instead.</p>
+</li>
+<li>
+<p><strong><code>awskms.NewClient</code> takes client options.</strong> <code>awskms.NewClient</code> now accepts <code>...awskms.Option</code> instead of <code>...func(*kms.Options)</code>. Calls without options still compile. Replace <code>awskms.NewClient(cfg, fn)</code> with <code>awskms.NewClient(cfg, awskms.WithClientOptions(fn))</code>.</p>
 </li>
 <li>
 <p><strong><code>AddDataFiles</code> and <code>AddDataFilesByPath</code> no longer add a file twice on retry.</strong> When a commit retry finds that a concurrent commit already added one of the same paths, the commit now fails with <code>table.ErrDuplicateDataFiles</code>, which also matches <code>table.ErrTransactionUnusable</code>. Previously, the retry added the file a second time and scans returned its rows twice. With <code>WithoutDuplicateCheck</code> or <code>ignoreDuplicates=true</code>, the retry still adds the file again, as before.</p>
 </li>
 <li>
-<p><strong>Orphan cleanup requires complete snapshot history.</strong> <code>DeleteOrphanFiles</code>, <code>PlanOrphanFiles</code>, <code>ExecuteOrphanCleanup</code>, dry runs, and <code>iceberg clean-orphan-files</code> now reject tables loaded with REST <code>snapshot-loading-mode=refs</code>, returning an error wrapping <code>table.ErrInvalidOperation</code>. Configure the REST catalog with <code>snapshot-loading-mode=all</code> (or omit it) and reload the table; a server override that forces <code>refs</code> prevents cleanup through that catalog. <code>maintenance.PurgeFiles</code> is unaffected.</p>
+<p><strong>Orphan cleanup requires complete snapshot history.</strong> <code>DeleteOrphanFiles</code>, <code>PlanOrphanFiles</code>, <code>ExecuteOrphanCleanup</code>, dry runs, and <code>iceberg clean-orphan-files</code> now reject tables loaded with REST <code>snapshot-loading-mode=refs</code>, returning an error wrapping <code>table.ErrInvalidOperation</code>. Configure the REST catalog with <code>snapshot-loading-mode=all</code> (or omit it) and reload the table, or load it with <code>LoadTableWithFullSnapshotHistory</code>; refreshes keep that load complete, so cleanup works even when a server override forces <code>refs</code>. <code>iceberg clean-orphan-files</code> loads REST tables with full snapshot history. <code>maintenance.PurgeFiles</code> is unaffected.</p>
 </li>
 <li>
 <p><strong>Schema updates rewrite the table's name mapping.</strong> When a table has <code>schema.name-mapping.default</code>, every <code>UpdateSchema</code> commit now updates it, as in Java and PyIceberg; before, it changed only when <code>WithNameMapping</code> was passed. Added columns are mapped by name and renamed columns keep their old names, so data files without field IDs resolve them. If a new column reuses a name freed by <code>DeleteColumn</code> or <code>RenameColumn</code>, that name now maps to the new column: in older files without field IDs, the new column reads the values stored under that name, and a renamed column no longer reads them. Tables without the property are unaffected.</p>
@@ -282,14 +303,14 @@
 <li>
 <p><strong>Third-party types in the exported API follow iceberg-go's major version.</strong> At v1, the exported API still uses arrow-go v18 (<code>table</code>, <code>table/inspect</code>, and the decimal and variant types), <code>aws.Config</code>, <code>oauth2.TokenSource</code>, the gocloud.dev <code>*blob.Bucket</code> in <code>blobfs.New</code>, the OpenTelemetry <code>metric.Meter</code>, and the gohive Thrift structs in <code>hive.HiveClient</code>. If any of them has to move to a new major version, iceberg-go moves to a new major version too. <code>golang.org/x/oauth2</code> and gocloud.dev are still pre-v1, and a breaking change there is treated the same way.</p>
 </li>
+<li>
+<p><strong>Writes reject nulls in required fields.</strong> <code>Append</code>, <code>AppendTable</code>, <code>Overwrite</code>, <code>WriteRecords</code>, copy-on-write <code>Delete</code>, <code>RewriteDataFiles</code> and equality delete writes now return an error wrapping <code>iceberg.ErrInvalidArgument</code> when a required field holds a null under non-null parents. Before, the null was written as the type's zero value, such as <code>0</code> or <code>&quot;&quot;</code>, and the file metrics reported no nulls. Nullable Arrow fields that hold no nulls are still accepted. A rewrite also fails when it reads a file that holds nulls in a column made required later with <code>allowIncompatibleChanges</code>. Make that column optional again before rewriting such files.</p>
+</li>
 </ul>
 <h3 id="v080-compatibility-notes"><a class="header" href="#v080-compatibility-notes">v0.8.0 compatibility notes</a></h3>
 <ul>
 <li>
 <p><strong>The minimum Go version is now 1.26.3.</strong> v0.7.0 required Go 1.25.9. See the <a href="./install.html">installation guide</a> for build requirements.</p>
-</li>
-<li>
-<p><strong>On Go 1.27 and later, <code>iceberg.UUID</code> is the standard library <code>uuid.UUID</code>.</strong> Every exported API that uses it, such as <code>UUIDLiteral</code>, now takes the standard type, which has none of the other <code>github.com/google/uuid</code> methods such as <code>Version</code>, <code>Variant</code>, <code>MarshalBinary</code>, <code>UnmarshalBinary</code>, <code>URN</code>, <code>Time</code>, <code>Scan</code> and <code>Value</code>. Convert a <code>google/uuid</code> value with <code>iceberg.UUID(v)</code>; on Go 1.26 nothing changes.</p>
 </li>
 <li>
 <p><strong>OpenTelemetry commit totals are gauges.</strong> Commit totals describe table state after each commit. Update dashboards and alerts to use the latest value for each attribute set. See <a href="./metrics-reporting.html#opentelemetry">OpenTelemetry metrics</a> for the instrument names.</p>
@@ -379,10 +400,13 @@
 <p><strong>Schema JSON defaults preserve integer precision.</strong> <code>long</code> defaults now decode as <code>int64</code> instead of <code>float64</code>; non-integral, non-numeric, or out-of-range values now fail to parse. Numeric literals inside object and list defaults decode as <code>json.Number</code> rather than <code>float64</code>.</p>
 </li>
 <li>
+<p><strong>Scan plan and task POSTs follow the keyed-request rules.</strong> <code>PlanTableScan</code> and <code>FetchScanTasks</code> no longer resend on 408 or 429, now also resend after a timeout or connection error, no longer generate a key unless the server advertises <code>idempotency-key-lifetime</code>, and never resend when it is not advertised, where they previously resent up to three times. A caller-supplied <code>IdempotencyKey</code> is still sent, but its age counts against the lifetime and it is never resent without one. Scan GET polling is unchanged.</p>
+</li>
+<li>
 <p><strong>New Parquet decimal files use precision-based encodings.</strong> Decimal precision through 9 uses <code>INT32</code>, precision through 18 uses <code>INT64</code>, and higher precision uses fixed-length bytes. The Iceberg decimal types and previously written files retain their existing representations.</p>
 </li>
 <li>
-<p><strong>REST mutation keys can enable transport replay.</strong> Namespace, table, view, transaction and scan-cancellation mutations listed in the <a href="./configuration.html">REST catalog documentation</a> now carry fresh UUIDv7 <code>Idempotency-Key</code> headers when <code>GET /v1/config</code> returns a non-null <code>idempotency-key-lifetime</code>. Go's HTTP transport may replay certain failed requests on reused connections with the same key; the advertised lifetime is not yet enforced. Scan plan and task key handling is unchanged. When a lifetime is advertised, a default <code>Idempotency-Key</code> configured via <code>WithHeaders</code> is dropped after <code>GET /v1/config</code>.</p>
+<p><strong>REST mutation keys can enable transport replay.</strong> Namespace, table, view, transaction and scan-cancellation mutations listed in the <a href="./configuration.html">REST catalog documentation</a> now carry fresh UUIDv7 <code>Idempotency-Key</code> headers when <code>GET /v1/config</code> returns a non-null <code>idempotency-key-lifetime</code>. Go's HTTP transport may replay certain failed requests on reused connections with the same key; replays are bounded by the advertised lifetime. When a lifetime is advertised, a default <code>Idempotency-Key</code> configured via <code>WithHeaders</code> is dropped after <code>GET /v1/config</code>.</p>
 </li>
 <li>
 <p><strong>REST catalog and OAuth requests reject cross-origin redirects.</strong> A rejected redirect reports <code>rest.ErrRESTError</code> with a <code>refusing redirect</code> message. Set the catalog's <code>uri</code> or the OAuth token endpoint's <code>oauth2-server-uri</code> (legacy alias <code>rest.authorization-url</code>) directly to the intended URL.</p>
@@ -419,6 +443,9 @@
 </li>
 <li>
 <p><strong>Empty string partition bounds are written as non-null bytes.</strong> New manifests preserve empty string lower and upper bounds, fixing filtered scans on identity partitions. Manifests written before this fix may retain null bounds for an empty string and can continue to skip matching rows until rewritten.</p>
+</li>
+<li>
+<p><strong>Bin-pack compaction uses canonical partition groups.</strong> <code>PlanCompaction</code> keeps partition values that previously shared a key in separate groups and returns <code>table.ErrInvalidOperation</code> for unsupported partition value types. <code>ExecuteCompactionGroup</code> returns the same error if a group contains files from different partitions or partition specs.</p>
 </li>
 <li>
 <p><strong>Name mapping rejects ambiguous aliases and duplicate field IDs.</strong> Scans of files without field IDs now return <code>ErrInvalidSchema</code> when the same name belongs to multiple mapped fields at one level, instead of silently choosing the first. Repeated names on one mapping entry and same names under separate structs remain valid. Reusing a field ID returns <code>ErrInvalidSchema</code> instead of panicking.</p>
@@ -499,9 +526,6 @@
 <p><strong>SQL and Hive catalog construction takes a context.</strong> <code>sql.NewCatalog(name, db, dialect, props)</code> becomes <code>sql.NewCatalog(ctx, name, db, dialect, props)</code>, and <code>hive.NewCatalog(props, opts...)</code> becomes <code>hive.NewCatalog(ctx, props, opts...)</code>. The context bounds the SQL table setup queries and is checked before the Hive metastore connect.</p>
 </li>
 <li>
-<p><strong><code>Transaction.ExpireSnapshots</code> takes a context.</strong> Pass a <code>context.Context</code> as the first argument. Rename calls to <code>ExpireSnapshotsWithContext</code> to <code>ExpireSnapshots</code>.</p>
-</li>
-<li>
 <p><strong><code>hive.NewCatalogWithClient</code> and <code>view.New</code> take variadic options.</strong> Existing direct calls work. Wrap the constructor if you assign it to a function type with its old signature.</p>
 </li>
 <li>
@@ -520,7 +544,7 @@
 <p><strong>Snapshot expiration now tolerates concurrent ref changes.</strong> If a concurrent commit moves a ref that the expiry read, a retry or later <code>Commit</code> replans instead of failing with <code>table.ErrCommitFailed</code>. The committed expiry can differ from <code>Transaction.StagedTable</code>. See <a href="./concurrent-writes.html#snapshot-expiration">Snapshot expiration</a> for cases that now fail with <code>table.ErrTransactionUnusable</code>.</p>
 </li>
 <li>
-<p><strong>Snapshot expiration loads full REST history on demand.</strong> Expiration requests <code>snapshots=all</code> when a REST table was loaded in refs mode, including on commit retries. The context passed to <code>Transaction.ExpireSnapshots</code> controls the staging request. Catalogs that only supply refs-only history cannot safely expire snapshots.</p>
+<p><strong>Snapshot expiration loads full REST history on demand.</strong> Expiration requests <code>snapshots=all</code> when a REST table was loaded in refs mode, including on commit retries. Use <code>Transaction.ExpireSnapshotsWithContext</code> to control the staging request. Catalogs that only supply refs-only history cannot safely expire snapshots.</p>
 </li>
 <li>
 <p><strong>RowDelta reports a concurrent deletion vector as a commit conflict.</strong> If a concurrent commit adds a deletion vector for a data file that a <code>RowDelta</code> also adds one for, <code>Transaction.Commit</code> now fails with an error matching <code>table.ErrConflictingDeleteFiles</code>, <code>table.ErrCommitFailed</code> and <code>table.ErrTransactionUnusable</code>, and the transaction cannot be committed again. Previously, the error matched none of them and the transaction stayed usable. To resolve the conflict, reload the table and commit a <code>RowDelta</code> that adds one deletion vector merging the positions of both vectors and removes the concurrent one with <code>RemoveDeletes</code>.</p>
@@ -535,16 +559,10 @@
 <p><strong>Remaining exported names use Go initialisms.</strong> <code>table.PropertyUuid</code> and <code>table.PropertyCurrentSnapshotId</code> become <code>table.PropertyUUID</code> and <code>table.PropertyCurrentSnapshotID</code>; <code>table.ReassignedIds</code> becomes <code>table.ReassignedIDs</code>; the <code>table.WriteTask.Uuid</code> field becomes <code>UUID</code>; <code>glue.CatalogIdKey</code> becomes <code>glue.CatalogIDKey</code>; <code>io.ADLSSasTokenPrefix</code> becomes <code>io.ADLSSASTokenPrefix</code>; and <code>rest.Oauth2AuthManager</code> and <code>rest.NewOauth2AuthManager</code> become <code>rest.OAuth2AuthManager</code> and <code>rest.NewOAuth2AuthManager</code>. The property and config key strings are unchanged.</p>
 </li>
 <li>
-<p><strong><code>AuthManager.AuthHeader</code> takes a context.</strong> Custom <code>rest.AuthManager</code> implementations change <code>AuthHeader()</code> to <code>AuthHeader(ctx context.Context)</code>; the REST client passes the request context. <code>rest.ContextAuthManager</code> and <code>OAuth2AuthManager.AuthHeaderWithContext</code> are removed. Call <code>AuthHeader(ctx)</code> instead.</p>
-</li>
-<li>
-<p><strong>OAuth2 token refresh honors the waiting caller's context.</strong> <code>OAuth2AuthManager.AuthHeader</code> returns when the caller's context ends, and any shared refresh can continue for other callers. <code>rest.OAuth2AuthManager</code> now contains non-comparable state. Use a pointer if you compare manager identity or use it as a map key.</p>
+<p><strong>OAuth2 token refresh honors the waiting caller's context.</strong> <code>AuthHeaderWithContext</code> returns when the caller's context ends, and any shared refresh can continue for other callers. <code>rest.OAuth2AuthManager</code> now contains non-comparable state. Use a pointer if you compare manager identity or use it as a map key.</p>
 </li>
 <li>
 <p><strong>KMS factory registration now takes a context.</strong> Change <code>encryption.KMSFactory</code> implementations to accept <code>(context.Context, map[string]string)</code> instead of only properties, and call <code>encryption.LoadKeyManagementClient(ctx, props)</code> instead of <code>LoadKeyManagementClient(props)</code>. The existing global <code>RegisterKMS</code>, <code>UnregisterKMS</code>, and <code>GetRegisteredKMSNames</code> functions still use the default registry; <code>RegisterKMS</code> still panics for invalid registrations. Use <code>encryption.MustRegisterKMS</code> for provider initialization. For isolated registrations, create <code>registry := encryption.NewKMSRegistry()</code> after importing any KMS providers and call <code>registry.Register</code>, <code>registry.Load(ctx, props)</code>, <code>registry.Names</code>, or <code>registry.Unregister</code>. New registries snapshot the global registrations; subsequent changes do not propagate.</p>
-</li>
-<li>
-<p><strong><code>awskms.NewClient</code> takes client options.</strong> <code>awskms.NewClient</code> now accepts <code>...awskms.Option</code> instead of <code>...func(*kms.Options)</code>. Calls without options still compile. Replace <code>awskms.NewClient(cfg, fn)</code> with <code>awskms.NewClient(cfg, awskms.WithClientOptions(fn))</code>.</p>
 </li>
 <li>
 <p><strong>Name-mapping child lookup renamed.</strong> Replace <code>MappedField.GetField(name)</code> with <code>MappedField.FindFieldByName(name)</code>, which returns <code>(*MappedField, bool)</code>. The new method returns a pointer to the actual child field rather than a copy, and reports a missing name with <code>false</code>.</p>
@@ -630,6 +648,12 @@
 </li>
 <li>
 <p><strong>Deletion vectors identify row positions.</strong> New Puffin blobs list <code>_pos</code> field ID <code>2147483645</code> in <code>fields</code>, matching Iceberg Java. Existing files are unchanged.</p>
+</li>
+<li>
+<p><strong>Compaction keeps deletes that still apply.</strong> Compaction retains shared position deletes and deletion vectors that still apply to surviving data files. Removal counts exclude the retained deletes. Workers should put position deletes in <code>SafePosDeletes</code> and deletion vectors in <code>SafeDeletionVectors</code>. If <code>RewriteFiles.ApplyResult</code> receives an equality delete or a file in the wrong field, <code>Commit</code> returns <code>ErrInvalidOperation</code>.</p>
+</li>
+<li>
+<p><strong>File replacements that change delete files can fail if transaction state changes during staging.</strong> <code>Transaction.ReplaceFiles</code>, <code>RewriteFiles.Commit</code>, and <code>Transaction.ConvertEqualityDeletesToDeletionVectors</code> can return <code>table.ErrCommitFailed</code> if another operation changes the transaction head or metadata used to write the replacement, such as the schema, name mapping, or write location. Independent table property updates can stage alongside the rewrite. Replan against the current transaction state before retrying.</p>
 </li>
 <li>
 <p><strong>Partition and sort source accessors renamed.</strong> Replace <code>PartitionField.SourceID()</code> and <code>SortField.SourceID()</code> with <code>FirstSourceID()</code>. Their behavior and serialized fields are unchanged.</p>
