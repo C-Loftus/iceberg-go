@@ -492,6 +492,9 @@ SDK default credential chain.</p>
 <tr><td><code>client.region</code></td><td>AWS region override.</td></tr>
 </tbody></table>
 </div>
+<p><code>NewCatalog</code> accepts <code>WithClientOptions</code> to configure the AWS SDK DynamoDB
+client and <code>WithIORegistry(registry *io.Registry)</code> to use a catalog-scoped
+FileIO registry.</p>
 <p>Use separate backing tables for separate logical catalogs. See the
 <a href="https://github.com/apache/iceberg-go/blob/main/catalog/dynamodb/README.md">DynamoDB catalog guide</a>
 for namespace rules and coordination with other Iceberg clients.</p>
@@ -664,10 +667,11 @@ if err := registry.Register(&quot;myfs&quot;, myFactory); err != nil {
 fs, err := registry.LoadFS(ctx, props, &quot;myfs://bucket/key&quot;)
 </code></pre>
 <p><code>io.NewRegistry()</code> copies schemes already registered globally (including blank-imported cloud backends) but keeps later registrations independent. <code>registry.Clone()</code> makes an isolated copy of another registry. <code>registry.Names()</code> lists the schemes registered in that instance. <code>registry.LoadFSFunc()</code> is the lazy factory equivalent. Global <code>io.LoadFS()</code> and <code>io.LoadFSFunc()</code> continue using the default registry.</p>
-<p>For DynamoDB, pass <code>catalog.WithIORegistry(registry)</code> to <code>catalog.Load</code> or
-<code>(*catalog.Registry).Load</code> to select FileIO. Glue, Hadoop, Hive, REST, and SQL
-accept the same load option and also provide their own <code>WithIORegistry</code> option
-in <code>NewCatalog</code>. View metadata helpers accept <code>view.WithIORegistry(registry)</code>.</p>
+<p>Pass <code>catalog.WithIORegistry(registry)</code> to <code>catalog.Load</code> or
+<code>(*catalog.Registry).Load</code> for any built-in catalog, or pass each catalog's
+<code>WithIORegistry(registry)</code> option directly to <code>NewCatalog</code> in DynamoDB, Glue,
+Hadoop, Hive, REST, or SQL. View metadata helpers accept
+<code>view.WithIORegistry(registry)</code>.</p>
 <p>Omitting the option or passing nil uses the global registry. An empty
 non-nil registry has no registered schemes. A custom factory must implement
 <code>catalog.IORegistryRegistrar</code> to receive a non-nil scoped registry. Otherwise the
@@ -859,9 +863,13 @@ settings, while position deletes always retain full <code>file_path</code> and <
 <tr><td><code>read.parquet.batch-size</code></td><td>Arrow record-batch size used by the Parquet reader.</td></tr>
 <tr><td><code>read.parquet.max-compressed-page-size-bytes</code></td><td>Maximum compressed page body. Default: 64 MiB.</td></tr>
 <tr><td><code>read.parquet.max-uncompressed-page-size-bytes</code></td><td>Maximum uncompressed page body. Default: 256 MiB.</td></tr>
+<tr><td><code>read.parquet.page-streaming-enabled</code></td><td>Decode eligible PLAIN data pages larger than 1 MiB incrementally instead of materializing the whole uncompressed page. Default: <code>false</code>.</td></tr>
+<tr><td><code>read.parquet.buffered-stream-enabled</code></td><td>Read column chunks incrementally through a buffered stream instead of reading the whole chunk into memory at once. On object stores this issues one range request per buffer refill; use a MiB-sized <code>read.parquet.buffer-size-bytes</code> to avoid high request counts. Default: <code>false</code>.</td></tr>
+<tr><td><code>read.parquet.buffer-size-bytes</code></td><td>Initial read buffer size in bytes when <code>read.parquet.buffered-stream-enabled</code> is <code>true</code>. Default: 16 KiB (<code>16384</code>).</td></tr>
+<tr><td><code>read.parquet.pre-alloc-binary-data</code></td><td>Pre-allocate binary and string builder data buffers per batch using column chunk metadata. Default: <code>false</code>.</td></tr>
 </tbody></table>
 </div>
-<p>The page limits are Go-specific reader settings; Iceberg Java ignores them. Explicit values must be integers from <code>1</code> to <code>2147483647</code>, the largest size representable in a Parquet page header. Table properties apply to scans, deletes, delete-file inspection and maintenance. A scan can override them through <code>table.WithOptions</code> without changing saved metadata. Compressed and uncompressed limits are independent; raising one does not raise the other.</p>
+<p>These settings (except <code>read.parquet.batch-size</code>) are Go-specific Parquet reader settings; Iceberg Java ignores them. Integer size properties must be between <code>1</code> and <code>2147483647</code>, and boolean properties accept <code>true</code>, <code>false</code>, <code>1</code>, <code>0</code>, <code>t</code>, <code>f</code>, <code>T</code>, <code>F</code>, <code>TRUE</code>, <code>FALSE</code>, <code>True</code>, or <code>False</code> (other values fail validation). Table properties apply to scans, deletes, delete-file inspection and maintenance; a scan can override them through <code>table.WithOptions</code> without changing saved metadata. Compressed and uncompressed page limits are independent; raising one does not raise the other. <code>read.parquet.buffered-stream-enabled</code> defaults to <code>false</code> so object-store reads issue one range request per column chunk unless opted in, and <code>read.parquet.buffer-size-bytes</code> sizes the stream read buffer when enabled.</p>
 
                     </main>
 
